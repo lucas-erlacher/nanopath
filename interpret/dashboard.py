@@ -154,7 +154,7 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
         trained_res = torch.load(results_dir / "results.pt", weights_only=False)
 
     summary_rows = "".join(f"<tr><th>{k}</th><td>{html.escape(str(v))}</td></tr>" for k, v in summary.items())
-    body = f"<h1>Interpretability run</h1><table>{summary_rows}</table>"
+    body = f"<h1>interpretability run</h1><table>{summary_rows}</table>"
     body += f"<details><summary>full config</summary><pre>{html.escape(json.dumps(cfg, indent=2))}</pre></details>"
 
     for method_name in icfg["methods"]:
