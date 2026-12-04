@@ -49,10 +49,6 @@ pre { overflow-x: auto; }
 .layers { width: 100%; background-size: 100% 100%; }
 .layers img { display: block; width: 100%; image-rendering: pixelated; }
 .scale { display: inline-block; width: 6rem; height: .7rem; border-radius: 3px; }
-.toc { position: sticky; top: 0; z-index: 5; background: Canvas; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid #8884; }
-.toc a, .toc button { font: inherit; font-size: .9rem; color: inherit; text-decoration: none; background: #8881; border: 1px solid #8885; border-radius: 999px; padding: .25rem .85rem; cursor: pointer; }
-.toc a:hover, .toc button:hover { background: #8883; }
-.toc button:first-of-type { margin-left: auto; }
 [id] { scroll-margin-top: 4rem; }
 #zoom { display: none; position: fixed; inset: 0; z-index: 10; place-items: center; background: #000d; cursor: zoom-out; }
 #zoom.open { display: grid; }
@@ -60,9 +56,8 @@ pre { overflow-x: auto; }
 #zoom .layers { width: min(90vw, 90vh); }
 """
 
-# Page script: zooms any image on click (a layer stack with its input underneath), and expands or collapses all method cards.
+# Page script: zooms any image on click (a layer stack with its input underneath).
 ZOOM_SCRIPT = """
-const setCards = open => document.querySelectorAll('details.card').forEach(d => d.open = open);
 const zoom = document.getElementById('zoom');
 document.addEventListener('keydown', e => { if (e.key === 'Escape') zoom.classList.remove('open'); });
 document.addEventListener('click', e => {
@@ -179,8 +174,6 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
     summary_rows = "".join(f"<tr><th>{k}</th><td>{html.escape(str(v))}</td></tr>" for k, v in summary.items())
     body = f"<h1>interpretability run</h1><table>{summary_rows}</table>"
     body += f"<details><summary>full config</summary><pre>{html.escape(json.dumps(cfg, indent=2))}</pre></details>"
-    links = "".join(f"<a href='#{name}'>{name}</a>" for name in icfg["methods"])
-    body += f"<nav class='toc'>{links}<button onclick='setCards(true)'>expand all</button><button onclick='setCards(false)'>collapse all</button></nav>"
 
     for method_name in icfg["methods"]:
         if is_comparison:
