@@ -36,6 +36,8 @@ details { border: 1px solid #8884; border-radius: 8px; padding: .4rem .8rem; mar
 details[open] { background: #8881; }
 summary { cursor: pointer; font-weight: 600; }
 summary:hover { opacity: .7; }
+.card > summary h2 { margin: 0; border: 0; font-size: 1.3rem; }
+.card[open] > summary { margin-bottom: 1rem; }
 .plots { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
 .plots img { max-width: 100%; height: auto; background: white; border-radius: 8px; box-shadow: 0 1px 4px #0003; }
 .two-col-header { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 0.5rem; font-weight: 700; font-size: 1.1rem; text-align: center; }
@@ -133,7 +135,7 @@ def _render_method_plots(results_dir, method_name, results=None, prefix="plot"):
     return headline_plots, debug_plots
 
 
-# Writes results_dir/dashboard.html, to open with a double click: the settings of the run, then one section per method with its plots (embedded in the file,
+# Writes results_dir/dashboard.html, to open with a double click: the settings of the run, then one collapsed-by-default section per method with its plots (embedded in the file,
 # so it can be moved or sent around) and the questions and papers of that method's subsection of README.md as toggles (its notes on the paper(s) are private and left out of the dashboard).
 def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
     icfg = cfg["interpret"]
@@ -181,7 +183,7 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
             plots_html = f"<div class='plots'>{head}</div>"
             debug_html = f"<details><summary>debug plots</summary><div class='plots'>{debug}</div></details>" if debug else ""
 
-        body += f"<section class='card'><h2>{method_name}</h2>{plots_html}{debug_html}"
+        body += f"<details class='card'><summary><h2>{method_name}</h2></summary>{plots_html}{debug_html}"
 
         method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
         if method_text_match:
@@ -190,7 +192,7 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
                 if part.strip() and not part.strip().startswith("Notes on the paper"):
                     title, _, part_body = part.partition(":")
                     body += f"<details><summary>{title}</summary>{markdown.markdown(part_body, extensions=['tables'])}</details>"
-        body += "</section>"
+        body += "</details>"
 
     page = f"<!doctype html><html><head><meta charset='utf-8'><title>Interpretability run</title><style>{STYLE}</style></head><body>{body}</body></html>"
     (results_dir / "dashboard.html").write_text(page)

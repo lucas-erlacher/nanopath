@@ -166,6 +166,7 @@ interpret:
     visible_probability: 0.5  # probability that a mask pixel is visible 
     uncertainty_threshold_scale: 1.0  # gamma of U-RELAX: the importance is kept where the uncertainty is below gamma times its median
   tsne:
+    labels: [biological_class, medical_center, slide_id, brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin] # the labels the plots are coloured by (categorical bins, not the raw values)
     num_tiles: 5000  # tiles evenly spaced through the extraction (a fixed stride, no randomness)
     perplexity: 10  # roughly the number of neighbours each point considers; the paper finds 5 to 50 robust
   attention_map:

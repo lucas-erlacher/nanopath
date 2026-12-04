@@ -32,7 +32,7 @@ class Probe:
 
         # pre-compute folds (once per variant)
         # DATA LEAKAGE PREVENTION
-        # CLASS BALANCING
+        # STRATIFICATION
         self.folds = {}
         for variant in variants:
             splitter = StratifiedGroupKFold(n_splits=self._cfg["folds"], shuffle=True, random_state=seed)  # the one exception to the seeding policy (main() in interpret.py): all variants share their folds

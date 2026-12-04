@@ -24,8 +24,9 @@ class TSNEMaps:
 
         # the labels of the selected tiles (the same in every layer), which the plots colour the maps by
         all_labels = first_dataset.get_block("labels", to_device=False)  # {field: (N,) integers}
-        self._labels = {field: values[self._tile_indices] for field, values in all_labels.items()}  # {field: (num_tiles,) integers}
-        self._label_names = first_dataset.label_names  # {field: class names}
+        declared_labels = {field: values for field, values in all_labels.items() if field in method_cfg["labels"]}  # {field: (N,) integers}, the declared fields only
+        self._labels = {field: values[self._tile_indices] for field, values in declared_labels.items()}  # {field: (num_tiles,) integers}
+        self._label_names = {field: first_dataset.label_names[field] for field in self._labels}  # {field: class names}
 
         self.results = None
 

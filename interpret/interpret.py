@@ -73,8 +73,8 @@ def assert_hook_interface(storage_dict, layer_names, batch_size, global_state):
         assert tokens == global_state["tokens"], f"{where_layer} token counts {tokens} mismatch the first layer's {global_state['tokens']}."
 
 
-# Labels derived from the pixels of a batch of tiles (`rgb`: (B, 3, H, W) in [0, 1], before the normalization of the model input): one value per tile and measure. The extraction cuts every measure into quantile bins,
-# so each becomes a classification target like the metadata fields.
+# Labels derived from the pixels of a batch of tiles (`rgb`: (B, 3, H, W) in [0, 1], before the normalization of the model input): one value per tile and measure. The extraction saves every measure raw and as quantile bins,
+# so the raw values serve as continuous labels and the bins as classification targets like the metadata fields.
 def derive_labels(rgb):
     # compute the tissue fractions
     tissue = tissue_masks(rgb)  # (B, H, W) - the masks of the batch (the helper asserts that rgb is a batch of tiles in [0, 1])
@@ -187,11 +187,12 @@ def extract_activations(model, dataset, transform, settings, extract_cfg, activa
             start += batch_size
     assert start == num_samples
 
-    # DERIVED LABELS: every measure from the pixels (brightness, stain, tissue) is cut into 4 quantile bins by rank (0 = lowest 25%) and saved as classes, like the metadata labels
+    # DERIVED LABELS: every measure from the pixels is saved raw (`{measure}_raw`, continuous) and cut into 4 quantile bins by rank (0 = lowest 25%) under its own name, like the metadata labels
     for measure_name in derived_labels[0]:  # iterate over the different derived label types
         # collect all labels of the type selected by the loop iteration 
         values = torch.cat([derived[measure_name] for derived in derived_labels]).cpu()  # (N,) the tiles are on the GPU (the transform's last step), so the derived values are too - so we need to send them back to CPU
         quartile_edges = torch.quantile(values, torch.tensor([0.25, 0.5, 0.75]))  # (3,) the values that split the tiles into four equally big groups
+        labels[f"{measure_name}_raw"] = values  # (N,) the raw measure, the continuous labels
         labels[measure_name] = torch.bucketize(values, quartile_edges)  # (N,) 0 = lowest quarter, 3 = highest quarter
         label_names[measure_name] = ["0-25%", "25-50%", "50-75%", "75-100%"]  # human readable version of the ints in labels
     

@@ -4,11 +4,9 @@
 #  - in the split: StratifiedGroupKFold puts all tiles with the same leakage_group value (a slide, in our config) on one side of every split, so the validation fold never contains a group the probe has trained on.
 #  - in the standardization: the mean and std come from the training fold only, so no statistic of the validation fold flows into the training.
 #
-# CLASS BALANCING (the secondary objective), in two places marked in the code. They act on different things and do not stand in for each other:
-#  - in the split (best effort): within the group-splitting constraint (that one is primary as leakage prevention is primary) it also tries on a best effort basis to give every fold the same class mix, i.e. every fold looks like the whole dataset, however skewed that is. 
-#    it does not remove any skew. the class mix is that of the target being predicted: the folds are computed separately for every target and stratified on its labels (shared by all layers and grid points of that target, so the layers are compared on the same folds). 
-#  - in the training loss: correct the skew the optimizer sees in training data, counts come from the training fold only.
-#  why no loss balancing in evaluation: the weights correct what the probe learns i.e. balancing is central to training - balancing is not essential for validation loss computation i.e. we prefer to have an undistorted performance picture in evaluation.
+# CLASS BALANCING (the secondary objective), in the training loss (marked in fold_stats() and loss()): it corrects the skew the optimizer sees, the weights come from the training fold only.
+# why no loss balancing in evaluation: the weights correct what the probe learns i.e. balancing is central to training - balancing is not essential for validation loss computation i.e. we prefer to have an undistorted performance picture in evaluation.
+# STRATIFICATION (also secondary, done in probe_base.py): within the group-splitting constraint it gives every fold the same class mix as the whole dataset. it doesnt remove distribution skew.
 
 import math
 from collections import Counter
