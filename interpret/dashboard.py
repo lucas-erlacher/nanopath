@@ -49,7 +49,10 @@ pre { overflow-x: auto; }
 .layers { width: 100%; background-size: 100% 100%; }
 .layers img { display: block; width: 100%; image-rendering: pixelated; }
 .scale { display: inline-block; width: 6rem; height: .7rem; border-radius: 3px; }
-.toc { position: sticky; top: 0; z-index: 5; background: Canvas; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid #8884; }
+.toc { position: sticky; top: 0; z-index: 5; background: Canvas; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid #8884; }
+.toc a, .toc button { font: inherit; font-size: .9rem; color: inherit; text-decoration: none; background: #8881; border: 1px solid #8885; border-radius: 999px; padding: .25rem .85rem; cursor: pointer; }
+.toc a:hover, .toc button:hover { background: #8883; }
+.toc button:first-of-type { margin-left: auto; }
 [id] { scroll-margin-top: 4rem; }
 #zoom { display: none; position: fixed; inset: 0; z-index: 10; place-items: center; background: #000d; cursor: zoom-out; }
 #zoom.open { display: grid; }
