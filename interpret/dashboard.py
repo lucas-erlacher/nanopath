@@ -49,6 +49,26 @@ pre { overflow-x: auto; }
 .layers { width: 100%; background-size: 100% 100%; }
 .layers img { display: block; width: 100%; image-rendering: pixelated; }
 .scale { display: inline-block; width: 6rem; height: .7rem; border-radius: 3px; }
+.toc { position: sticky; top: 0; z-index: 5; background: Canvas; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid #8884; }
+[id] { scroll-margin-top: 4rem; }
+#zoom { display: none; position: fixed; inset: 0; z-index: 10; place-items: center; background: #000d; cursor: zoom-out; }
+#zoom.open { display: grid; }
+#zoom img { max-width: 90vw; max-height: 90vh; }
+#zoom .layers { width: min(90vw, 90vh); }
+"""
+
+# Page script: zooms any image on click (a layer stack with its input underneath), and expands or collapses all method cards.
+ZOOM_SCRIPT = """
+const setCards = open => document.querySelectorAll('details.card').forEach(d => d.open = open);
+const zoom = document.getElementById('zoom');
+document.addEventListener('keydown', e => { if (e.key === 'Escape') zoom.classList.remove('open'); });
+document.addEventListener('click', e => {
+  if (e.target.closest('#zoom')) return zoom.classList.remove('open');
+  if (e.target.tagName !== 'IMG') return;
+  const target = e.target.parentElement.classList.contains('layers') ? e.target.parentElement : e.target;
+  zoom.replaceChildren(target.cloneNode(true));
+  zoom.classList.add('open');
+});
 """
 
 
@@ -156,6 +176,8 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
     summary_rows = "".join(f"<tr><th>{k}</th><td>{html.escape(str(v))}</td></tr>" for k, v in summary.items())
     body = f"<h1>interpretability run</h1><table>{summary_rows}</table>"
     body += f"<details><summary>full config</summary><pre>{html.escape(json.dumps(cfg, indent=2))}</pre></details>"
+    links = "".join(f"<a href='#{name}'>{name}</a>" for name in icfg["methods"])
+    body += f"<nav class='toc'>{links}<button onclick='setCards(true)'>expand all</button><button onclick='setCards(false)'>collapse all</button></nav>"
 
     for method_name in icfg["methods"]:
         if is_comparison:
@@ -185,7 +207,7 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
 
         # Sets every layer slider in this card (and so every layer) to the same opacity.
         all_sliders = "<label>opacity of all layers in this card: <input type='range' min='0' max='100' value='50' oninput=\"this.closest('.card').querySelectorAll('.layer-slider').forEach(s => { s.value = this.value; s.dispatchEvent(new Event('input')); })\"></label>" if method_name in ("relax", "attention_map") else ""
-        body += f"<details class='card'><summary><h2>{method_name}</h2></summary>{all_sliders}{plots_html}{debug_html}"
+        body += f"<details class='card' id='{method_name}'><summary><h2>{method_name}</h2></summary>{all_sliders}{plots_html}{debug_html}"
 
         method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
         if method_text_match:
@@ -196,5 +218,5 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
                     body += f"<details><summary>{title}</summary>{markdown.markdown(part_body, extensions=['tables'])}</details>"
         body += "</details>"
 
-    page = f"<!doctype html><html><head><meta charset='utf-8'><title>Interpretability run</title><style>{STYLE}</style></head><body>{body}</body></html>"
+    page = f"<!doctype html><html><head><meta charset='utf-8'><title>Interpretability run</title><style>{STYLE}</style></head><body>{body}<div id='zoom'></div><script>{ZOOM_SCRIPT}</script></body></html>"
     (results_dir / "dashboard.html").write_text(page)
