@@ -54,9 +54,9 @@ python -m interpret.interpret configs/main.yaml \
 - `methods`: the methods to run (`effective_rank`, `cka`, `linear_probe`, `layer_inversion`, `relax`, `tsne`, `attention_map`); `cka.max_samples` caps the examples CKA uses (a seeded random subset, label-free so not exactly stratified), because its similarity tables are n × n; the other methods use all extracted examples.
 - `linear_probe`: `targets` (what to predict: the metadata fields and the labels derived from the tile pixels, `brightness`, `tissue_brightness`, `tissue_fraction`, `hematoxylin` and `eosin`, each cut into 4 quantile bins), `lrs` and `weight_decays` (the grid), `epochs`, `batch_size`, `num_workers` (the DataLoader worker processes that fetch the batches), `leakage_group` (the metadata field whose values are never split across train and validation, `slide_id` for PathoROB) and `folds` (a `StratifiedGroupKFold` on that field).
 - `layer_inversion`: `decoders` (`linear`: one linear head shared by all patch tokens, `transformer`: transformer blocks over the CLS and patch tokens, then the same head), `transformer` (the settings of that decoder: `depth` and, per `Block`, `head_dim`, `mlp_ratio` and `drop_path`), `lrs` and `weight_decays` (the grid), `epochs`, `batch_size`, `num_workers`, `num_collage_rows` (the rows of the collage), `stratify` (the metadata field the folds are stratified on), `leakage_group` and `folds` (as for the probe). The decoders train on the patch tokens and the target images of every layer.
-- `relax`: `num_masks` (random masks per image), `mask_batch_size` (masked images per forward pass), `num_images` (tiles evenly spaced through the dataset, a fixed stride with no randomness, so every run and every checkpoint is analysed on the same tiles), and the paper's settings `grid_side_length` (the masks start as a grid of that many squares per side), `visible_probability` (of a grid square) and `uncertainty_threshold_scale` (gamma of U-RELAX: the importance is kept where the uncertainty is below gamma times its median). RELAX runs the model itself on masked copies of the images, so unlike the other methods it does not read the extraction: it gets the model, the source dataset and the extraction's transform (the tile in [0, 1] and the normalised model input) from `main()`.
+- `relax`: `num_masks` (random masks per image), `mask_batch_size` (masked images per forward pass), `num_images` (tiles evenly spaced through the dataset, a fixed stride with no randomness, so every run and every checkpoint is analysed on the same tiles), and the paper's settings `grid_side_length` (the masks start as a grid of that many squares per side), `visible_probability` (of a grid square) and `uncertainty_threshold_scale` (gamma of U-RELAX: the importance is kept where the uncertainty is below gamma times its median). RELAX runs the model itself on masked copies of the images, so unlike the other methods it does not read the extraction: it gets the model, the source dataset and the extraction's transform (the tile in [0, 1] and the normalised model input) from `main()`. In the dashboard, each map is a layer over its image with an opacity slider, and a slider at the top of the card sets all of them at once.
 - `tsne`: `labels` (the labels the plots are coloured by, one figure each), `num_tiles` (tiles evenly spaced through the extraction, a fixed stride with no randomness, the same tiles in every layer and for every checkpoint) and `perplexity` (roughly the number of neighbours each point considers). Every vector type of every kept layer gets its own 2-D map, and every label in `labels` gets one figure.
-- `attention_map`: `num_tiles` (tiles evenly spaced through the dataset to evaluate attention patterns on). Shows the raw CLS-to-patch attention of each head of the last block over its tile, one opacity slider per head (not a measure of importance). Like `relax`, it runs the model itself on these tiles, using the extraction's transform from `main()`, and does not read the extraction.
+- `attention_map`: `num_tiles` (tiles evenly spaced through the dataset to evaluate attention patterns on). Shows the raw CLS-to-patch attention of each head of the last block over its tile, one opacity slider per head (not a measure of importance), and a slider at the top of the card sets all of them at once. Like `relax`, it runs the model itself on these tiles, using the extraction's transform from `main()`, and does not read the extraction.
 
 The extraction holds everything in RAM before saving it (plus the model and loader), so run it on a high-RAM runtime. After a successful interpretation, the activation cache is deleted; final results, plots, and the dashboard remain.
 
@@ -169,16 +169,16 @@ private notes on the paper(s). What a method computes is in its code (`interpret
 
 ### effective_rank
 
-Questions this method answers:
+questions this method answers:
 1. How many of its dimensions does each layer effectively use, and how does that change with depth (separately for the mean-over-patch-tokens and the CLS vector)?
 2. [From the RankMe paper, not yet validated in our context] Is ER a label-free proxy for downstream performance
    (i.e. we could try to correlate it with our obtained downstream scores in an effort to test the 2022 paper's premise in our context of ViT in DP)?
 
-Papers:
+papers:
 - [Roy & Vetterli 2007](https://infoscience.epfl.ch/record/110188): introduced the effective rank (ER) definition.
 - [RankMe, Garrido et al. 2022](https://arxiv.org/abs/2210.02885): applied it in the context of modern SSL.
 
-Notes on the paper(s):
+notes on the paper(s):
 - Rank of embeddings collected for a certain layer across datapoints tells us "how many of its dimensions is this layer actually occupying".
   It will very rarely be the case that one embedding is an exact linear combination of other collected embeddings (analogously it will very rarely
   be the case that a singular value of the embedding matrix will be exactly zero), i.e. the rank of a real world embedding matrix will almost always
@@ -192,13 +192,13 @@ Notes on the paper(s):
 
 ### cka
 
-Questions this method answers:
+questions this method answers:
 - given layer A and layer B, how similar is the *structure* of their embedding spaces, i.e. do the two layers organize the examples in the same way?
 
-Papers:
+papers:
 - [Kornblith et al. 2019](https://arxiv.org/abs/1905.00414): centered kernel alignment (CKA) for comparing layers of neural networks (Section 3: the definition, Section 2: why these invariances, Section 6.1: sanity check).
 
-Notes on the paper(s):
+notes on the paper(s):
 
 earlier layer-comparison indexes (CCA and relatives) are invariant to any invertible linear transformation, which the paper argues makes them unable to measure meaningful similarity once a layer is at least as wide as the number of examples (and ignores the scale of directions, which is consistent across networks); CKA is invariant only to rotations and uniform scaling. In the paper's sanity check on CNNs it finds the matching layers of networks trained from different initializations, unlike the other indexes; on Transformers (equal widths, like our ViT) all indexes pass it, but CCA misses feature-scale differences between attention and feed-forward sublayers.
 
@@ -227,16 +227,16 @@ Ultimately, the normalized inner product of the centered similarity tables is **
 
 ### linear_probe
 
-Questions this method answers:
+questions this method answers:
 - At which layers can a linear probe recover high-level labels (e.g. tissue class) and low-level labels (e.g. site/stain), and how does this change with depth?
 
 ### layer_inversion
 
-Questions this method answers:
+questions this method answers:
 - How much of the tile (colour, layout, texture, biological structures) can a decoder rebuild from each layer, and how does this change with depth?
 - Is the tile information of a layer local to each patch-token or does it depend on the other patch-tokens? The linear decoder sees only the token of its own patch (the local baseline), the transformer decoder exchanges information between all tokens, so the gap between them is the share that needs context (it also contains the effect of the transformer's nonlinearity).
 
-Papers:
+papers:
 - An extensive survey of the field with more relevant papers is in `layer_inversion_literature.md`. 
 - [Dosovitskiy & Brox 2016](https://arxiv.org/abs/1506.02753): a decoder trained per layer to rebuild the input image from that layer's activations.
 - [He et al. 2022 (MAE)](https://arxiv.org/abs/2111.06377): the per-patch linear head and the transformer decoder on ViT tokens.
@@ -244,14 +244,14 @@ Papers:
 
 ### relax
 
-Questions this method answers:
+questions this method answers:
 - Which regions of an image does its embedding depend on?
 
-Papers:
+papers:
 - [Wickstrøm et al. 2023 (RELAX)](https://arxiv.org/abs/2112.10161): attributes an embedding, not a class score, to the regions of its input image: mask the image, embed it again and compare to the original embedding with cosine similarity.
 - [Petsiuk et al. 2018 (RISE)](https://arxiv.org/abs/1806.07421): the random-mask attribution for classifiers that RELAX adapts. The masking scheme comes from here.
 
-Notes on the paper(s):
+notes on the paper(s):
 
 The "black-box" argument of RISE (forward passes only, no gradients) separates it from gradient saliency methods. 
 
@@ -268,13 +268,13 @@ RELAX takes the scheme from RISE and gives almost no argument of its own; this i
 
 ### tsne
 
-Questions this method answers:
+questions this method answers:
 - How is the space of each layer shaped (clusters, density, outliers), which labels organise it (class, centre, stain), and how does this change with depth? It visually displays, per layer, the geometry that CKA reduces to one number per layer pair.
 
-Papers:
+papers:
 - [van der Maaten & Hinton 2008](https://www.jmlr.org/papers/v9/vandermaaten08a.html)
 
-Notes on the paper(s):
+notes on the paper(s):
 
 Why did we pick t-SNE and not UMAP: with the same informative initialisation both preserve structure about equally well (Kobak & Linderman 2021), and t-SNE has one key hyperparameter (perplexity) instead of two (so in case of t-SNE sweeping over the key hyperparameters results in less plots that people need to inspect and pick from).
 
@@ -289,7 +289,7 @@ SNE (the predecessor, assumed known) gives cluttered 2-D maps that are hard to o
 
 ### attention_map
 
-Questions this method answers:
+questions this method answers:
 - Per head, how does the CLS token in the final transformer block route information from the tile, and how does this routing change between the initial and trained checkpoints?
 
 ## Notes

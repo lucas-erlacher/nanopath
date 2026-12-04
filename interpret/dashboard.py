@@ -1,5 +1,5 @@
 # interpret/dashboard.py: builds the self-contained dashboard.html of a run from its results.pt, its plots and README.md.
-# write_dashboard is the entry point. For RELAX and attention_map, the maps are layers over the input, each with an opacity slider.
+# write_dashboard is the entry point. For RELAX and attention_map, the maps are layers over the input, each with an opacity slider, and a slider per method card sets all of them.
 
 import base64
 import html
@@ -59,7 +59,7 @@ def layer_row_html(row_id, image_jpeg, layers, gradient):
     panels = ""
     for layer_id, name, layer_png, scale_text in layers:
         overlay = f"<img id='{layer_id}' src='data:image/png;base64,{layer_png}' alt='{name}' style='opacity: 0.5'>"
-        slider = f"<input type='range' min='0' max='100' value='50' oninput=\"document.getElementById('{layer_id}').style.opacity = this.value / 100\">"
+        slider = f"<input class='layer-slider' type='range' min='0' max='100' value='50' oninput=\"document.getElementById('{layer_id}').style.opacity = this.value / 100\">"
         scale = f"<span><span class='scale' style='background: {gradient}'></span> {scale_text}</span>"
         panels += f"<div class='panel'><div class='layers {row_id}'>{overlay}</div><b>{name}</b>{slider}{scale}</div>"
     return f"{style}<div class='layer-row'>{panels}</div>"
@@ -183,7 +183,9 @@ def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
             plots_html = f"<div class='plots'>{head}</div>"
             debug_html = f"<details><summary>debug plots</summary><div class='plots'>{debug}</div></details>" if debug else ""
 
-        body += f"<details class='card'><summary><h2>{method_name}</h2></summary>{plots_html}{debug_html}"
+        # Sets every layer slider in this card (and so every layer) to the same opacity.
+        all_sliders = "<label>opacity of all layers in this card: <input type='range' min='0' max='100' value='50' oninput=\"this.closest('.card').querySelectorAll('.layer-slider').forEach(s => { s.value = this.value; s.dispatchEvent(new Event('input')); })\"></label>" if method_name in ("relax", "attention_map") else ""
+        body += f"<details class='card'><summary><h2>{method_name}</h2></summary>{all_sliders}{plots_html}{debug_html}"
 
         method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
         if method_text_match:
