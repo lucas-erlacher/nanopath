@@ -126,7 +126,7 @@ interpret:
     pathorob_camelyon:
       stratification_dimension: biological_class # sample field the sampler stratifies over
   extract:
-    num_samples: 1000 # stratified subsample of the dataset
+    num_samples: 3000 # stratified subsample of the dataset
     batch_size: 128
     num_workers: 2 # image decoding only
     layer_stride: 4 # every n-th layer, counted from the last
