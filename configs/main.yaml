@@ -130,7 +130,7 @@ interpret:
     batch_size: 128
     num_workers: 2 # image decoding only
     layer_stride: 4 # every n-th layer, counted from the last
-  methods: [linear_probe, relax, tsne, attention_map]
+  methods: [effective_rank, cka, linear_probe, relax, tsne, attention_map]
   cka:
     max_samples: 10000 # random subset of the extracted examples (at most this many); the tables are n x n
   linear_probe:
@@ -170,4 +170,4 @@ interpret:
     num_tiles: 5000  # tiles evenly spaced through the extraction (a fixed stride, no randomness)
     perplexity: 10  # roughly the number of neighbours each point considers; the paper finds 5 to 50 robust
   attention_map:
-    num_tiles: 16  # tiles evenly spaced through the dataset to evaluate attention patterns on
+    num_tiles: 20  # tiles evenly spaced through the dataset to evaluate attention patterns on
