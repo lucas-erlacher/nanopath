@@ -1,5 +1,5 @@
 # interpret/dashboard.py: builds the self-contained dashboard.html of a run from its results.pt, its plots and README.md.
-# write_dashboard is the entry point. For RELAX and attention_map, the maps are layers over the input, each with an opacity slider, and a slider per method card sets all of them.
+# write_dashboard is the entry point. For RELAX and attention_map, the maps are layers over the input, each with an opacity slider, and a slider per card sets all of them.
 
 import base64
 import html
@@ -54,6 +54,11 @@ pre { overflow-x: auto; }
 #zoom.open { display: grid; }
 #zoom img { max-width: 90vw; max-height: 90vh; }
 #zoom .layers { width: min(90vw, 90vh); }
+[hidden] { display: none !important; }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem 0; background: Canvas; }
+.tab { font: inherit; border: 1px solid #8884; border-radius: 8px; background: #8881; padding: .3rem .8rem; margin-right: .3rem; cursor: pointer; }
+.tab.active { background: #8884; font-weight: 700; }
+.bar label { margin-left: 1rem; cursor: pointer; }
 """
 
 # Page script: zooms any image on click (a layer stack with its input underneath).
@@ -67,6 +72,22 @@ document.addEventListener('click', e => {
   zoom.replaceChildren(target.cloneNode(true));
   zoom.classList.add('open');
 });
+"""
+
+# Tabs and toggle: the toggle picks the tab row (datasets or methods), a tab picks the cards to show, and the cards of the other tabs stay hidden.
+TABS_SCRIPT = """
+const render = () => {
+  const group = document.querySelector("input[name='group']:checked").value;
+  document.querySelectorAll('.tab').forEach(t => t.hidden = t.dataset.group !== group);
+  const tab = document.querySelector(`.tab[data-group='${group}'].active`) || document.querySelector(`.tab[data-group='${group}']`);
+  document.querySelectorAll('.card').forEach(c => c.hidden = c.dataset[group] !== tab.dataset.key);
+};
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll(`.tab[data-group='${t.dataset.group}']`).forEach(o => o.classList.toggle('active', o === t));
+  render();
+});
+document.querySelectorAll("input[name='group']").forEach(r => r.onchange = render);
+render();
 """
 
 
@@ -153,66 +174,75 @@ def _render_method_plots(results_dir, method_name, results=None, prefix="plot"):
     return headline_plots, debug_plots
 
 
-# Writes results_dir/dashboard.html, to open with a double click: the settings of the run, then one collapsed-by-default section per method with its plots (embedded in the file,
+# Writes results_dir/dashboard.html, to open with a double click: the settings of the run, then one collapsed-by-default card per dataset and method with its plots (embedded in the file,
 # so it can be moved or sent around) and the questions and papers of that method's subsection of README.md as toggles (its notes on the paper(s) are private and left out of the dashboard).
-def write_dashboard(results_dir, cfg, baseline_dir=None, trained_dir=None):
+# The tab bar and toggle (TABS_SCRIPT) show the cards of one dataset or one method at a time. dataset_dirs maps each dataset to its (trained, baseline) folders, baseline None without one.
+def write_dashboard(results_dir, cfg, dataset_dirs):
     icfg = cfg["interpret"]
     readme = (Path(__file__).resolve().parent / "README.md").read_text()
-    is_comparison = baseline_dir is not None and trained_dir is not None
 
     summary = {
-        "checkpoint": icfg["checkpoint_path"], "weights": icfg["model_weights"], "dataset": icfg["dataset"],
+        "checkpoint": icfg["checkpoint_path"], "weights": icfg["model_weights"], "datasets": ", ".join(dataset_dirs),
         "seed": icfg["seed"],
     }
-    if is_comparison:
-        summary["baseline"] = icfg.get("baseline_checkpoint_path", "init.pt")
-        baseline_res = torch.load(baseline_dir / "results.pt", weights_only=False)
-        trained_res = torch.load(trained_dir / "results.pt", weights_only=False)
-    else:
-        trained_res = torch.load(results_dir / "results.pt", weights_only=False)
+    if icfg.get("baseline_checkpoint_path"):
+        summary["baseline"] = icfg["baseline_checkpoint_path"]
 
     summary_rows = "".join(f"<tr><th>{k}</th><td>{html.escape(str(v))}</td></tr>" for k, v in summary.items())
     body = f"<h1>interpretability run</h1><table>{summary_rows}</table>"
     body += f"<details><summary>full config</summary><pre>{html.escape(json.dumps(cfg, indent=2))}</pre></details>"
 
-    for method_name in icfg["methods"]:
+    # Tab bar: a tab per dataset and per method, and the toggle on its right picks which row of tabs is shown.
+    tabs = "".join(f"<button class='tab' data-group='dataset' data-key='{name}'>{name}</button>" for name in dataset_dirs)
+    tabs += "".join(f"<button class='tab' data-group='method' data-key='{method_name}'>{method_name}</button>" for method_name in icfg["methods"])
+    toggle = "<label><input type='radio' name='group' value='dataset' checked> group by dataset</label><label><input type='radio' name='group' value='method'> group by method</label>"
+    bar = f"<div class='bar'><nav>{tabs}</nav><div>{toggle}</div></div>"
+
+    for dataset_name, (trained_dir, baseline_dir) in dataset_dirs.items():
+        is_comparison = baseline_dir is not None
+        trained_res = torch.load(trained_dir / "results.pt", weights_only=False)
         if is_comparison:
-            b_head, b_debug = _render_method_plots(baseline_dir, method_name, baseline_res, prefix=f"b_{method_name}")
-            t_head, t_debug = _render_method_plots(trained_dir, method_name, trained_res, prefix=f"t_{method_name}")
+            baseline_res = torch.load(baseline_dir / "results.pt", weights_only=False)
 
-            plots_html = f"""
-            <div class='two-col-header'><div>Untrained Baseline</div><div>Trained Model</div></div>
-            <div class='two-col'>
-                <div class='col'>{b_head}</div>
-                <div class='col'>{t_head}</div>
-            </div>
-            """
-            debug_html = ""
-            if b_debug or t_debug:
-                debug_html = f"""
-                <details><summary>debug plots</summary>
+        for method_name in icfg["methods"]:
+            card_id = f"{dataset_name}_{method_name}"
+            if is_comparison:
+                b_head, b_debug = _render_method_plots(baseline_dir, method_name, baseline_res, prefix=f"{card_id}_b")
+                t_head, t_debug = _render_method_plots(trained_dir, method_name, trained_res, prefix=f"{card_id}_t")
+
+                plots_html = f"""
+                <div class='two-col-header'><div>Untrained Baseline</div><div>Trained Model</div></div>
                 <div class='two-col'>
-                    <div class='col'>{b_debug}</div>
-                    <div class='col'>{t_debug}</div>
-                </div></details>
+                    <div class='col'>{b_head}</div>
+                    <div class='col'>{t_head}</div>
+                </div>
                 """
-        else:
-            head, debug = _render_method_plots(results_dir, method_name, trained_res, prefix=method_name)
-            plots_html = f"<div class='plots'>{head}</div>"
-            debug_html = f"<details><summary>debug plots</summary><div class='plots'>{debug}</div></details>" if debug else ""
+                debug_html = ""
+                if b_debug or t_debug:
+                    debug_html = f"""
+                    <details><summary>debug plots</summary>
+                    <div class='two-col'>
+                        <div class='col'>{b_debug}</div>
+                        <div class='col'>{t_debug}</div>
+                    </div></details>
+                    """
+            else:
+                head, debug = _render_method_plots(trained_dir, method_name, trained_res, prefix=card_id)
+                plots_html = f"<div class='plots'>{head}</div>"
+                debug_html = f"<details><summary>debug plots</summary><div class='plots'>{debug}</div></details>" if debug else ""
 
-        # Sets every layer slider in this card (and so every layer) to the same opacity.
-        all_sliders = "<label>opacity of all layers in this card: <input type='range' min='0' max='100' value='50' oninput=\"this.closest('.card').querySelectorAll('.layer-slider').forEach(s => { s.value = this.value; s.dispatchEvent(new Event('input')); })\"></label>" if method_name in ("relax", "attention_map") else ""
-        body += f"<details class='card' id='{method_name}'><summary><h2>{method_name}</h2></summary>{all_sliders}{plots_html}{debug_html}"
+            # Sets every layer slider in this card (and so every layer) to the same opacity.
+            all_sliders = "<label>opacity of all layers in this card: <input type='range' min='0' max='100' value='50' oninput=\"this.closest('.card').querySelectorAll('.layer-slider').forEach(s => { s.value = this.value; s.dispatchEvent(new Event('input')); })\"></label>" if method_name in ("relax", "attention_map") else ""
+            body += f"<details class='card' id='{card_id}' data-dataset='{dataset_name}' data-method='{method_name}'><summary><h2>{dataset_name}: {method_name}</h2></summary>{all_sliders}{plots_html}{debug_html}"
 
-        method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
-        if method_text_match:
-            method_text = method_text_match.group(1)
-            for part in re.split(r"(?m)^(?=Papers|Questions?|Notes on the paper)", method_text):
-                if part.strip() and not part.strip().startswith("Notes on the paper"):
-                    title, _, part_body = part.partition(":")
-                    body += f"<details><summary>{title}</summary>{markdown.markdown(part_body, extensions=['tables'])}</details>"
-        body += "</details>"
+            method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
+            if method_text_match:
+                method_text = method_text_match.group(1)
+                for part in re.split(r"(?m)^(?=Papers|Questions?|Notes on the paper)", method_text):
+                    if part.strip() and not part.strip().startswith("Notes on the paper"):
+                        title, _, part_body = part.partition(":")
+                        body += f"<details><summary>{title}</summary>{markdown.markdown(part_body, extensions=['tables'])}</details>"
+            body += "</details>"
 
-    page = f"<!doctype html><html><head><meta charset='utf-8'><title>Interpretability run</title><style>{STYLE}</style></head><body>{body}<div id='zoom'></div><script>{ZOOM_SCRIPT}</script></body></html>"
+    page = f"<!doctype html><html><head><meta charset='utf-8'><title>Interpretability run</title><style>{STYLE}</style></head><body>{bar}{body}<div id='zoom'></div><script>{ZOOM_SCRIPT}{TABS_SCRIPT}</script></body></html>"
     (results_dir / "dashboard.html").write_text(page)

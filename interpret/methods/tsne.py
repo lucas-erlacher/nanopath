@@ -10,7 +10,8 @@ from interpret.utils import strided_indices
 
 
 class TSNEMaps:
-    def __init__(self, activation_datasets, method_cfg):
+    def __init__(self, activation_datasets, method_cfg, dataset):
+        method_cfg = {**method_cfg, "labels": method_cfg["labels"][dataset]}  # index out the value of this dataset
         self._activation_datasets = activation_datasets  # {layer name: ActivationDataset}, see data.py
         self._cfg = method_cfg
         first_dataset = list(activation_datasets.values())[0]  # the activation datasets of all layers advertise the same examples, vector types and labels
@@ -24,7 +25,7 @@ class TSNEMaps:
 
         # the labels of the selected tiles (the same in every layer), which the plots colour the maps by
         all_labels = first_dataset.get_block("labels", to_device=False)  # {field: (N,) integers}
-        declared_labels = {field: values for field, values in all_labels.items() if field in method_cfg["labels"]}  # {field: (N,) integers}, the declared fields only
+        declared_labels = {field: all_labels[field] for field in method_cfg["labels"]}  # {field: (N,) integers}, a missing field raises a KeyError
         self._labels = {field: values[self._tile_indices] for field, values in declared_labels.items()}  # {field: (num_tiles,) integers}
         self._label_names = {field: first_dataset.label_names[field] for field in self._labels}  # {field: class names}
 

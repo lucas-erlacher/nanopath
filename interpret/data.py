@@ -11,6 +11,8 @@ import pyarrow.parquet as pq
 import torch
 from PIL import Image
 
+from probe import BENCHMARKING_DIR
+
 
 # -------------------------------------------------------------------------------------------------
 # SOURCE DATASETS
@@ -34,10 +36,39 @@ class PathoRobCamelyonDataset(torch.utils.data.Dataset):
         return Image.open(io.BytesIO(image_bytes)).convert("RGB"), metadata
 
 
+# UCLA Lung tiles, loaded as in probe.py's embed_slide_dataset. Reimplemented because that code is inline in a larger
+# function and returns only the transformed image and slide index; we also expose the metadata: slide_id, progression.
+class UCLALungDataset(torch.utils.data.Dataset):
+    def __init__(self, root):
+        self.root = Path(root)
+        spec = json.loads((BENCHMARKING_DIR / "ucla_lung.json").read_text())
+        slides, labels = [], []
+        for name in ("train", "val"):
+            s = spec[name]
+            slides += list(s["slide_ids"])
+            labels += [int(v) for v in s["labels"]]
+        slide_to_i = {s: i for i, s in enumerate(slides)}
+        self.records = []
+        table = pq.read_table(self.root / "tiles.parquet")
+        for sid, jpg in zip(table.column("slide_id").to_pylist(), table.column("jpeg").to_pylist()):
+            if sid in slide_to_i:
+                metadata = {"slide_id": sid, "progression": labels[slide_to_i[sid]]}
+                self.records.append((jpg, metadata))
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, index):
+        jpeg, metadata = self.records[index]
+        return Image.open(io.BytesIO(jpeg)).convert("RGB"), metadata
+
+
 # Builds the dataset named by `identifier`; `dataset_roots` is probe.dataset_roots from the config (name -> folder).
 def load_dataset(identifier, dataset_roots):
     if identifier == "pathorob_camelyon":
         return PathoRobCamelyonDataset(Path(dataset_roots["pathorob"]))
+    if identifier == "ucla_lung":
+        return UCLALungDataset(Path(dataset_roots["ucla_lung"]))
     raise KeyError(f"Unknown dataset '{identifier}'; add it to load_dataset in interpret/data.py")
 
 

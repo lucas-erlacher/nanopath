@@ -28,7 +28,8 @@ class LinearProbe(Probe):
     BEST = max
     VARIANTS_KEY = "targets"
 
-    def __init__(self, activation_datasets, device, seed, method_cfg):
+    def __init__(self, activation_datasets, device, seed, method_cfg, dataset):
+        method_cfg = {**method_cfg, "targets": method_cfg["targets"][dataset]}  # index out the value of this dataset
         super().__init__(activation_datasets, device, seed, method_cfg, variants=method_cfg["targets"])
         self.results["briefing"] = self.print_briefing(list(activation_datasets.values())[0])
 

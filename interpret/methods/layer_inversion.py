@@ -80,7 +80,8 @@ class LayerInversion(Probe):
     BEST = min
     VARIANTS_KEY = "decoders"
 
-    def __init__(self, activation_datasets, device, seed, method_cfg):
+    def __init__(self, activation_datasets, device, seed, method_cfg, dataset):
+        method_cfg = {**method_cfg, "stratify": method_cfg["stratify"][dataset]}  # index out the value of this dataset
         super().__init__(activation_datasets, device, seed, method_cfg, variants=method_cfg["decoders"])
         
         first_dataset = list(activation_datasets.values())[0]

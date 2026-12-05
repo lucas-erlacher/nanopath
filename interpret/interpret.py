@@ -108,7 +108,7 @@ def derive_labels(rgb):
 # info.json is written last, so it marks a complete run. `settings` determines the files (hashed in main, saved in info.json).
 def extract_activations(model, dataset, transform, settings, extract_cfg, activation_dir):
     # Seeded subsample that keeps the proportions of the dataset's stratification dimension (a metadata field).
-    dimension = settings["dataset_config"]["stratification_dimension"]
+    dimension = settings["stratify"]
     values = [metadata[dimension] for _, metadata in dataset.records]
     sampled_indices = resample(list(range(len(dataset))), n_samples=settings["num_samples"], replace=False, stratify=values)  # draws from numpy's generator, seeded in main()
     subset = torch.utils.data.Subset(dataset, sampled_indices)
@@ -252,7 +252,8 @@ def set_seeds(seed):
     torch.backends.cudnn.allow_tf32 = False
 
 
-def run_pipeline(checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg):
+def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg):
+    set_seeds(icfg["seed"])  # before the first CUDA operation: each run starts from the same generator state (see SEEDING POLICY in main)
     model, train_cfg, checkpoint_step = load_model(checkpoint_path, icfg["model_weights"])
     model = model.to(device)
     
@@ -270,12 +271,11 @@ def run_pipeline(checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, 
     
     print(f"Loaded checkpoint from {checkpoint_path}")
 
-    dataset_cfg = icfg["datasets"][icfg["dataset"]]
     # Extractions are cached in activation_cache_dir/data/<hash of settings> (layout in README.md; results go to results_dir); if a run died, info.json is
-    # missing and loading crashes below: delete that directory and rerun.
+    # missing and loading crashes below: delete that directory and rerun. Only the stratification dimension is hashed: the extraction stores every metadata field, so labels can change without re-extracting.
     settings = {
         "checkpoint_path": checkpoint_path, "checkpoint_step": checkpoint_step, "model_weights": icfg["model_weights"],
-        "dataset": icfg["dataset"], "dataset_root": str(dataset.root), "dataset_config": dataset_cfg,
+        "dataset": name, "dataset_root": str(dataset.root), "stratify": extract_cfg["stratify"][name],
         "seed": icfg["seed"], "num_samples": extract_cfg["num_samples"], "layer_stride": extract_cfg["layer_stride"],
     }
     settings_hash = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:10]
@@ -290,6 +290,7 @@ def run_pipeline(checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, 
         (data_dir / "config.json").write_text(json.dumps(cfg, indent=2))  # the full config that produced these files (a reused extraction keeps its own)
 
     kept_layers = json.loads((data_dir / "info.json").read_text())["kept_layers"]  # in forward-pass order
+    results_dir.mkdir(parents=True)  # one run's folder: <dataset>/trained or <dataset>/baseline
     (results_dir / "config.json").write_text(json.dumps(cfg, indent=2))  # the full config of this run
 
     # ---- ANALYSIS ----
@@ -306,15 +307,15 @@ def run_pipeline(checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, 
             method = CKA(activation_datasets, icfg[method_name])
         elif method_name == "linear_probe":
             activation_datasets = {layer: ActivationDataset(data_dir, layer, device) for layer in kept_layers}
-            method = LinearProbe(activation_datasets, device, icfg["seed"], icfg[method_name])
+            method = LinearProbe(activation_datasets, device, icfg["seed"], icfg[method_name], name)
         elif method_name == "layer_inversion":
             activation_datasets = {layer: ActivationDataset(data_dir, layer, device, patch_tokens=True, image=True) for layer in kept_layers}  # the decoders read the patch tokens and the target images
-            method = LayerInversion(activation_datasets, device, icfg["seed"], icfg[method_name])
+            method = LayerInversion(activation_datasets, device, icfg["seed"], icfg[method_name], name)
         elif method_name == "relax":
             method = RELAX(dataset, transform, model, device, icfg[method_name])  # RELAX runs the model itself on masked copies of the images, so it gets the source dataset and the extraction's transform instead of the extractions
         elif method_name == "tsne":
             activation_datasets = {layer: ActivationDataset(data_dir, layer, device) for layer in kept_layers}
-            method = TSNEMaps(activation_datasets, icfg[method_name])
+            method = TSNEMaps(activation_datasets, icfg[method_name], name)
         elif method_name == "attention_map":
             method = AttentionMap(dataset, transform, model, device, icfg[method_name])
         else:
@@ -355,36 +356,38 @@ def main():
         shutil.rmtree(results_dir)
     results_dir.mkdir(parents=True)
 
-    # SEEDING POLICY: the one seed of the config is set here, once, for every random number generator (python, numpy, torch on the CPU and the GPU), and nothing else in the rig seeds.
-    # The extraction sampler, the methods and the libraries they call (sklearn draws from numpy's) all draw from these generators, so a run is reproduced by its config.json (the same config, so the same order of methods).
+    # SEEDING POLICY: the one seed of the config is set at the start of every run (in run_pipeline), for every random number generator (python, numpy, torch on the CPU and the GPU), and nothing else in the rig seeds.
+    # The extraction sampler, the methods and the libraries they call (sklearn draws from numpy's) all draw from these generators, so a run is reproduced by its config.json, whatever ran before it in the process.
     # only exception: the fold splitter of Probe (probe_base.py) gets the seed as random_state, so that all variants of a method share their folds (the decoders of the layer inversion are compared
     # on the same splits, and its collage shows the same tiles in every column).
-    set_seeds(icfg["seed"])  # before the first CUDA operation
     # Load model config for eval transform from primary checkpoint
     _, train_cfg, _ = load_model(icfg["checkpoint_path"], icfg["model_weights"])
     # The final Lambda puts each image on `device`, so the extractor never moves anything itself.
     transform = transforms.Compose([evaluation_preprocess(train_cfg), transforms.Lambda(lambda images: [tile.to(device) for tile in images])])
 
-    dataset = load_dataset(icfg["dataset"], cfg["probe"]["dataset_roots"])
     extract_cfg = icfg["extract"]
-
     baseline_path = icfg.get("baseline_checkpoint_path")
-    if baseline_path:
-        baseline_results_dir = results_dir / "baseline"
-        trained_results_dir = results_dir / "trained"
-        baseline_results_dir.mkdir(parents=True, exist_ok=True)
-        trained_results_dir.mkdir(parents=True, exist_ok=True)
 
-        print("=== running baseline analysis ===")
-        run_pipeline(baseline_path, baseline_results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
+    # ---- ITERATE OVER DATASETS ----
+    # every dataset of interpret.datasets is analysed in turn in its own folder with the same tree: trained/ always, baseline/ only when a baseline is given.
+    # dataset_dirs maps each dataset to its (trained, baseline or None) folders for the dashboard.
+    dataset_dirs = {}
+    for name in icfg["datasets"]:
+        dataset = load_dataset(name, cfg["probe"]["dataset_roots"])
+        dataset_dir = results_dir / name
+        trained_dir = dataset_dir / "trained"
+        baseline_dir = dataset_dir / "baseline" if baseline_path else None
 
-        print("=== running trained model analysis ===")
-        run_pipeline(icfg["checkpoint_path"], trained_results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
+        if baseline_path:
+            print(f"=== {name}: running baseline analysis ===")
+            run_pipeline(name, baseline_path, baseline_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
 
-        write_dashboard(results_dir, cfg, baseline_dir=baseline_results_dir, trained_dir=trained_results_dir)
-    else:
-        run_pipeline(icfg["checkpoint_path"], results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
-        write_dashboard(results_dir, cfg)
+        print(f"=== {name}: running trained model analysis ===")
+        run_pipeline(name, icfg["checkpoint_path"], trained_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
+
+        dataset_dirs[name] = (trained_dir, baseline_dir)
+
+    write_dashboard(results_dir, cfg, dataset_dirs)
 
     print(f"dashboard saved to: {results_dir / 'dashboard.html'}")
 
