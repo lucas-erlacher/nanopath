@@ -184,7 +184,7 @@ interpret:
         expansion: 8  # dictionary size = expansion x C latents
     train:
         batch_size: 256  
-        epochs: 50  
+        epochs: 100
         num_folds: 5  # only one fold is used, use num_folds to determine the train-val split fraction (5 folds = 20% validation)
         l1_weight: 5.0e-3
         learning_rate: 1.0e-3  
@@ -198,4 +198,4 @@ interpret:
       ucla_lung: [brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
     plot:
         num_examples: 16  # tiles in the example plot, shown in one row
-        num_labels: 3  # the top distinct labels of each example tile
+        num_labels: 10  # the top distinct labels of each example tile
