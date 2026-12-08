@@ -116,7 +116,7 @@ def label_concepts(sae_embeddings, targets, labels):  # sae_embeddings: (N, dict
     for latent in range(embeddings_np.shape[1]):
         for label in range(targets_np.shape[1]):
             # correlate a certain latent channel's activations across the given tiles with the selected label's raw values on those tiles
-            correlations[latent, label] = pearsonr(embeddings_np[:, latent], targets_np[:, label])[0]
+            correlations[latent, label] = float(pearsonr(embeddings_np[:, latent], targets_np[:, label])[0])
     # a latent that never fires has zero variance, so pearsonr gives NaN there: its correlation is 0
     correlations = correlations.nan_to_num(0.0)
 
