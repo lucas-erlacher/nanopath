@@ -177,16 +177,15 @@ def _render_method_plots(results_dir, method_name, results=None, prefix="plot"):
 # Writes results_dir/dashboard.html, to open with a double click: the settings of the run, then one collapsed-by-default card per dataset and method with its plots (embedded in the file,
 # so it can be moved or sent around) and the questions and papers of that method's subsection of README.md as toggles (its notes on the paper(s) are private and left out of the dashboard).
 # The tab bar and toggle (TABS_SCRIPT) show the cards of one dataset or one method at a time. dataset_dirs maps each dataset to its (trained, baseline) folders, baseline None without one.
+# A method the baseline did not run (e.g. the SAE) gets a single column of trained plots.
 def write_dashboard(results_dir, cfg, dataset_dirs):
     icfg = cfg["interpret"]
     readme = (Path(__file__).resolve().parent / "README.md").read_text()
 
-    summary = {
-        "checkpoint": icfg["checkpoint_path"], "weights": icfg["model_weights"], "datasets": ", ".join(dataset_dirs),
-        "seed": icfg["seed"],
-    }
-    if icfg.get("baseline_checkpoint_path"):
+    summary = {"checkpoint": icfg["checkpoint_path"]}
+    if icfg["baseline_checkpoint_path"]:
         summary["baseline"] = icfg["baseline_checkpoint_path"]
+    summary |= {"checkpoint weights": icfg["model_weights"], "datasets": ", ".join(dataset_dirs), "methods": ", ".join(icfg["methods"])}
 
     summary_rows = "".join(f"<tr><th>{k}</th><td>{html.escape(str(v))}</td></tr>" for k, v in summary.items())
     body = f"<h1>interpretability run</h1><table>{summary_rows}</table>"
@@ -206,7 +205,7 @@ def write_dashboard(results_dir, cfg, dataset_dirs):
 
         for method_name in icfg["methods"]:
             card_id = f"{dataset_name}_{method_name}"
-            if is_comparison:
+            if is_comparison and method_name in baseline_res:
                 b_head, b_debug = _render_method_plots(baseline_dir, method_name, baseline_res, prefix=f"{card_id}_b")
                 t_head, t_debug = _render_method_plots(trained_dir, method_name, trained_res, prefix=f"{card_id}_t")
 
@@ -238,8 +237,8 @@ def write_dashboard(results_dir, cfg, dataset_dirs):
             method_text_match = re.search(rf"^### {method_name}\n(.*?)(?=^##|\Z)", readme, re.S | re.M)
             if method_text_match:
                 method_text = method_text_match.group(1)
-                for part in re.split(r"(?m)^(?=Papers|Questions?|Notes on the paper)", method_text):
-                    if part.strip() and not part.strip().startswith("Notes on the paper"):
+                for part in re.split(r"(?mi)^(?=papers|questions?|notes on the paper)", method_text):
+                    if part.strip() and not part.strip().lower().startswith("notes on the paper"):
                         title, _, part_body = part.partition(":")
                         body += f"<details><summary>{title}</summary>{markdown.markdown(part_body, extensions=['tables'])}</details>"
             body += "</details>"

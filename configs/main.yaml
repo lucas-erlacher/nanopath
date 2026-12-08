@@ -93,44 +93,45 @@ probe:
   robustness_datasets:
     - pathorob
   dataset_roots:
-    bach: /data/thunder-data/bach
-    bracs: /data/thunder-data/bracs
-    break_his: /data/thunder-data/break_his
-    crc: /data/thunder-data/crc
-    esca: /data/thunder-data/esca
-    mhist: /data/thunder-data/mhist
-    pcam: /data/thunder-data/patch_camelyon
-    spider_breast: /data/thunder-data/spider_breast
-    spider_colorectal: /data/thunder-data/spider_colorectal
-    spider_skin: /data/thunder-data/spider_skin
-    spider_thorax: /data/thunder-data/spider_thorax
-    wilds: /data/thunder-data/wilds
-    pannuke: /data/thunder-data/pannuke
-    segpath_epithelial: /data/thunder-data/segpath_epithelial
-    segpath_lymphocytes: /data/thunder-data/segpath_lymphocytes
-    cptac_pda_os: /data/CPTAC-PDA
-    leopard_bcr: /data/leopard_bcr
-    pathorob: /data/pathorob
-    surgen: /data/surgen
-    ucla_lung: /data/ucla-lung
+    bach: /content/drive/MyDrive/nanopath/probes/bach
+    bracs: /content/drive/MyDrive/nanopath/probes/bracs
+    break_his: /content/drive/MyDrive/nanopath/probes/break_his
+    crc: /content/drive/MyDrive/nanopath/probes/crc
+    esca: /content/drive/MyDrive/nanopath/probes/esca
+    mhist: /content/drive/MyDrive/nanopath/probes/mhist
+    pcam: /content/drive/MyDrive/nanopath/probes/pcam
+    spider_breast: /content/drive/MyDrive/nanopath/probes/spider_breast
+    spider_colorectal: /content/drive/MyDrive/nanopath/probes/spider_colorectal
+    spider_skin: /content/drive/MyDrive/nanopath/probes/spider_skin
+    spider_thorax: /content/drive/MyDrive/nanopath/probes/spider_thorax
+    wilds: /content/drive/MyDrive/nanopath/probes/wilds
+    pannuke: /content/drive/MyDrive/nanopath/probes/pannuke
+    segpath_epithelial: /content/drive/MyDrive/nanopath/probes/segpath_epithelial
+    segpath_lymphocytes: /content/drive/MyDrive/nanopath/probes/segpath_lymphocytes
+    cptac_pda_os: /content/drive/MyDrive/nanopath/probes/cptac_pda_os
+    leopard_bcr: /content/drive/MyDrive/nanopath/probes/leopard_bcr
+    pathorob: /content/drive/MyDrive/nanopath/probes/pathorob
+    surgen: /content/drive/MyDrive/nanopath/probes/surgen
+    ucla_lung: /content/drive/MyDrive/nanopath/probes/ucla_lung
 
 # interpretability module, see interpret/README.md
 interpret:
   seed: 42 # the one seed: samplers and all random number generators
   checkpoint_path: null  # required at invocation time; model to be evaluated in interpret
+  baseline_checkpoint_path: null  # optional at invocation time; when given, the untrained model is analyzed too and shown beside the trained one
   activation_cache_dir: null  # required at invocation time; extracted activations are stored under data/<hash>
   results_dir: null  # required at invocation time; analysis results are stored here
   model_weights: model_ema # checkpoint key: model_ema (teacher) or model (student)
-  datasets: [pathorob_camelyon, ucla_lung] # toggles: a dataset is analysed only if listed
+  datasets: [pathorob_camelyon, ucla_lung] # toggles: a dataset is analyzed only if listed
   extract:
-    num_samples: 5000 # stratified subsample of the dataset
+    num_samples: 1000 # stratified subsample of the dataset
     batch_size: 128
     num_workers: 2 # image decoding only
     layer_stride: 4 # every n-th layer, counted from the last
     stratify: # sampler field per dataset, shared by the cached methods
       pathorob_camelyon: biological_class
       ucla_lung: progression
-  methods: [effective_rank, cka, linear_probe, relax, tsne, attention_map]
+  methods: [full_image_sae]
   cka:
     max_samples: 10000 # random subset of the extracted examples (at most this many); the tables are n x n
   linear_probe:
@@ -138,7 +139,7 @@ interpret:
     weight_decays: [0.0]
     epochs: 25 
     batch_size: 512
-    num_workers: 8  # DataLoader worker processes that fetch the batches of the probe in parallel (CPU cores minus 1)
+    num_workers: 8  # DataLoader worker processes that fetch the probe's batches in parallel
     leakage_group: slide_id  # metadata field whose values are never split across train and validation 
     folds: 2
     targets: # what the probe predicts, per dataset
@@ -172,8 +173,29 @@ interpret:
   tsne:
     num_tiles: 5000  # tiles evenly spaced through the extraction (a fixed stride, no randomness)
     perplexity: 10  # roughly the number of neighbours each point considers; the paper finds 5 to 50 robust
-    labels: # the labels the plots are coloured by, per dataset (categorical bins, not the raw values)
+    labels: # the labels the plots are colored by, per dataset (categorical bins, not the raw values)
       pathorob_camelyon: [biological_class, medical_center, slide_id, brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
       ucla_lung: [progression, slide_id, brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
   attention_map:
     num_tiles: 20  # tiles evenly spaced through the dataset to evaluate attention patterns on
+  full_image_sae:
+    layer: -1  # index into the kept layers, in forward order (-1 is the last, the output)
+    model:
+        expansion: 8  # dictionary size = expansion x C latents
+    train:
+        batch_size: 256  
+        epochs: 50  
+        num_folds: 5  # only one fold is used, use num_folds to determine the train-val split fraction (5 folds = 20% validation)
+        l1_weight: 5.0e-3
+        learning_rate: 1.0e-3  
+        ultra_low_fraction: 0.001  
+        leakage_group: slide_id  
+        stratify: 
+          pathorob_camelyon: biological_class
+          ucla_lung: progression
+    labels: 
+      pathorob_camelyon: [brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
+      ucla_lung: [brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
+    plot:
+        num_examples: 16  # tiles in the example plot, shown in one row
+        num_labels: 3  # the top distinct labels of each example tile

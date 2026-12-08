@@ -1,0 +1,144 @@
+# interpret/methods/sae/sae_utils.py: the reusable parts of the SAE method: the SAE, its training (train_sae) and the naming of its latents (label_concepts, top_labels).
+# inspired by Le et al. 2024 (arXiv 2407.10785).
+
+import torch
+import wandb
+from scipy.stats import pearsonr
+from sklearn.model_selection import StratifiedGroupKFold
+from tqdm import tqdm
+
+# -------------------------------------------------------------------------------------------------
+# SPARSE AUTOENCODER
+# -------------------------------------------------------------------------------------------------
+
+class SAE(torch.nn.Module):
+    # in_channels tile features in, dict_size latents between the two layers
+    def __init__(self, in_channels, dict_size, l1_weight):
+        super().__init__()
+        self._l1_weight = l1_weight
+        # use register buffer to save mean and std alongside the trained SAE weights
+        self.register_buffer("mean", torch.zeros(in_channels))  # (in_channels,) set from the training tiles by train_sae
+        self.register_buffer("std", torch.ones(in_channels))  # (in_channels,), set from the training tiles by train_sae
+        self.encoder = torch.nn.Linear(in_channels, dict_size)
+        self.decoder = torch.nn.Linear(dict_size, in_channels)
+
+    def _standardize(self, tiles):  # (batch_size, in_channels) -> (batch_size, in_channels)
+        return (tiles - self.mean) / self.std
+
+    def encode(self, tiles):  # (batch_size, in_channels) -> (batch_size, dict_size)
+        return torch.relu(self.encoder(self._standardize(tiles)))
+
+    def decode(self, sae_embeddings):  # (batch_size, dict_size) -> (batch_size, in_channels)
+        return self.decoder(sae_embeddings)
+
+    def forward(self, tiles):  # (batch_size, in_channels) -> (batch_size, in_channels), (batch_size, dict_size)
+        sae_embeddings = self.encode(tiles)
+        return self.decode(sae_embeddings), sae_embeddings
+
+    # each loss component is averaged over the batch
+    def losses(self, tiles):  # (batch_size, in_channels) -> total loss, reconstruction error, l1 term (scalars), (batch_size, dict_size)
+        reconstruction, sae_embeddings = self(tiles)  # (batch_size, in_channels), (batch_size, dict_size)
+        target = self._standardize(tiles)  # (batch_size, in_channels), standardize to get same scale for every channel's error (so no channel dominates the loss)
+        reconstruction_error = torch.nn.functional.mse_loss(reconstruction, target)  # (batch_size, in_channels) -> scalar, averaged over tiles and channels
+        l1_term = self._l1_weight * torch.nn.functional.l1_loss(sae_embeddings, torch.zeros_like(sae_embeddings))  # (batch_size, dict_size) -> scalar
+        total_loss = reconstruction_error + l1_term
+        return total_loss, reconstruction_error, l1_term, sae_embeddings
+
+# -------------------------------------------------------------------------------------------------
+# SAE TRAINING
+# -------------------------------------------------------------------------------------------------
+
+# Trains an SAE on the token vectors of one layer, whatever they are (CLS, mean of patch tokens, etc). One fold is validation (a slide never on both sides); the training tiles are the rest.
+# Logs the curves after every epoch. The seed is the exception to the seeding policy (main() in interpret/interpret.py).
+def train_sae(tiles, all_labels, cfg, model_cfg, seed, run_name, wandb_dir, weights_path):  # tiles: (N, in_channels) on the device, all_labels: {field: (N,)} on the CPU, wandb_dir and weights_path: Path
+    wandb_dir.mkdir(parents=True, exist_ok=True)
+    wandb.init(project="nanopath", name=run_name, config={**cfg, **model_cfg}, dir=str(wandb_dir))
+
+    # one fold is validation: a slide is never on both sides, and the distribution of the stratified field is maintained in both splits
+    splitter = StratifiedGroupKFold(n_splits=cfg["num_folds"], shuffle=True, random_state=seed)
+    strata = all_labels[cfg["stratify"]].numpy()  # (N,)
+    groups = all_labels[cfg["leakage_group"]].numpy()  # (N,) 
+    all_indices = list(range(len(tiles)))
+    folds = splitter.split(all_indices, strata, groups=groups)
+    train_indices, val_indices = next(folds)  # only use the first fold
+    train_indices, val_indices = torch.from_numpy(train_indices), torch.from_numpy(val_indices)  # (N_train,), (N_val,) on the CPU
+
+    # construct SAE
+    in_channels = tiles.shape[1]
+    dict_size = model_cfg["expansion"] * in_channels  # expansion x in_channels latents
+    sae = SAE(in_channels, dict_size, cfg["l1_weight"]).to(tiles.device)
+
+    # standardize with the statistics of the training tiles only, so no validation tile informs the SAE
+    train_tiles = tiles[train_indices]  # (N_train, in_channels)
+    sae.mean.copy_(train_tiles.mean(dim=0))
+    sae.std.copy_(train_tiles.std(dim=0))
+    optimizer = torch.optim.Adam(sae.parameters(), lr=cfg["learning_rate"])
+
+    # train for the epochs; after each epoch, log the loss curves and the ultra-low and dead latent counts
+    batch_size = cfg["batch_size"]  # tiles per gradient step
+    # the tiles are one (N, C) block already on the device, so batches are plain indexing instead of a DeviceLoader
+    for epoch in tqdm(range(cfg["epochs"]), desc="SAE epochs"):
+        shuffled_indices = train_indices[torch.randperm(len(train_indices))]  # (N_train,)
+        for start in tqdm(range(0, len(shuffled_indices), batch_size), desc="Batches", leave=False):  # leave=False replaces tqdm bar after each epoch
+            batch = tiles[shuffled_indices[start:start + batch_size]]  # (batch_size, in_channels)
+            loss, _, _, _ = sae.losses(batch)  # the paper's loss, one gradient step per batch [paper]
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+        # the epoch's values on the training and the validation tiles, without gradients
+        log = {}
+        with torch.inference_mode():
+            for split_name, indices in (("train", train_indices), ("val", val_indices)):
+                total, reconstruction_error, l1_term, sae_embeddings = sae.losses(tiles[indices])  # scalars, (N_split, dict_size)
+                active_fraction = (sae_embeddings > 0).float().mean(dim=0)  # (dict_size,) the share of the split's tiles on which each latent fires
+                log[f"{split_name}/reconstruction"] = reconstruction_error.item()
+                log[f"{split_name}/l1_term"] = l1_term.item()
+                log[f"{split_name}/total"] = total.item()
+                log[f"{split_name}/num_ultra_low"] = (active_fraction < cfg["ultra_low_fraction"]).sum().item()  # includes the dead latents
+                # zero activations get no gradient, so they cannot recover: tracked for that reason [ours]
+                log[f"{split_name}/num_dead"] = (active_fraction == 0).sum().item()
+        wandb.log({**log, "epoch": epoch})
+    torch.save(sae.state_dict(), weights_path)  # the state dict also holds the standardization statistics
+    wandb.finish()
+
+    return sae, val_indices
+
+# -------------------------------------------------------------------------------------------------
+# CONCEPT LABELING
+# -------------------------------------------------------------------------------------------------
+
+# Offline, once per SAE: each latent's Pearson correlation with every label on the given tiles, and its labels sorted strongest first.
+def label_concepts(sae_embeddings, targets, labels):  # sae_embeddings: (N, dict_size) on the CPU, targets: (N, T) float on the CPU, labels: T names
+    # STEP 1: Pearson correlation of every latent with every label, one scipy call per pair
+    embeddings_np, targets_np = sae_embeddings.numpy(), targets.numpy()
+    correlations = torch.zeros(embeddings_np.shape[1], targets_np.shape[1])  # (dict_size, T)
+    for latent in range(embeddings_np.shape[1]):
+        for label in range(targets_np.shape[1]):
+            # correlate a certain latent channel's activations across the given tiles with the selected label's raw values on those tiles
+            correlations[latent, label] = pearsonr(embeddings_np[:, latent], targets_np[:, label])[0]
+    # a latent that never fires has zero variance, so pearsonr gives NaN there: its correlation is 0
+    correlations = correlations.nan_to_num(0.0)
+
+    # STEP 2: sort each latent's labels by correlation, strongest first, keeping the names with their scores
+    ranked_correlations, ranking = correlations.sort(dim=1, descending=True)  # (dict_size, T) each
+    ranked_labels = []
+    for latent_ranking in ranking.tolist():
+        ranked_labels.append([labels[label] for label in latent_ranking])  # (T,) names, the most correlated first
+
+    return {"ranked_labels": ranked_labels, "ranked_correlations": ranked_correlations}
+
+
+# Online, per tile: the top num_labels distinct labels, strongest first; fewer if the tile has fewer distinct labels.
+def top_labels(sae_embedding, naming, num_labels):
+    values, latents = sae_embedding.sort(descending=True)  # (dict_size,) each
+    labels, seen = [], set()
+    for value, latent_index in zip(values.tolist(), latents.tolist()):
+        if value == 0 or len(labels) == num_labels:  # zeros come last (the code is sparse), stop once K distinct labels are found
+            break
+        label = naming["ranked_labels"][latent_index][0]  # the label this latent matches best
+        if label not in seen:  # keep each label at its strongest latent only
+            seen.add(label)
+            labels.append({"label": label, "latent_index": latent_index, "activation": value,
+                           "correlation": naming["ranked_correlations"][latent_index, 0].item()})
+    return labels

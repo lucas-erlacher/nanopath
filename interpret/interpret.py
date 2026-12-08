@@ -31,6 +31,7 @@ from interpret.methods.layer_inversion import LayerInversion
 from interpret.methods.relax import RELAX
 from interpret.methods.tsne import TSNEMaps
 from interpret.methods.attention_map import AttentionMap
+from interpret.methods.sae.full_image_sae import FullImageSAE
 
 
 # -------------------------------------------------------------------------------------------------
@@ -252,7 +253,7 @@ def set_seeds(seed):
     torch.backends.cudnn.allow_tf32 = False
 
 
-def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg):
+def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg, methods):
     set_seeds(icfg["seed"])  # before the first CUDA operation: each run starts from the same generator state (see SEEDING POLICY in main)
     model, train_cfg, checkpoint_step = load_model(checkpoint_path, icfg["model_weights"])
     model = model.to(device)
@@ -295,7 +296,7 @@ def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, 
 
     # ---- ANALYSIS ----
     results = {}
-    for method_name in icfg["methods"]:
+    for method_name in methods:
         print(f"Running {method_name}...")
         # every method builds its own fresh activation datasets (one per kept layer) with exactly the blocks it needs: all data starts out on the CPU and moves to the device only when the method asks for it,
         # so methods never depend on each other. 
@@ -318,8 +319,11 @@ def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, 
             method = TSNEMaps(activation_datasets, icfg[method_name], name)
         elif method_name == "attention_map":
             method = AttentionMap(dataset, transform, model, device, icfg[method_name])
+        elif method_name == "full_image_sae":
+            activation_datasets = {layer: ActivationDataset(data_dir, layer, device, image=True) for layer in kept_layers}  # the example tiles of the plot are read from the images
+            method = FullImageSAE(activation_datasets, icfg["seed"], icfg[method_name], name, results_dir, cfg["project"]["wandb_dir"])
         else:
-            raise KeyError(f"Unknown method '{method_name}'; add it to the method dispatch in main() of interpret/interpret.py")
+            raise KeyError(f"Unknown method '{method_name}'; add it to the method dispatch in run_pipeline of interpret/interpret.py")
         method.run()
         # THE RESULTS CONTRACT: method.results is the one container of the method's outputs, the final numbers, curves, images and maps it produces, i.e. all the data its plots show
         # (plain Python values, dicts, lists and CPU tensors, so that pixel data is kept losslessly). It does not hold the intermediates that are only needed to compute the outputs
@@ -340,6 +344,10 @@ def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, 
 
 # Everything computes on ONE device (the GPU). main() picks it, moves the model and gives it to the activation datasets, which hold their tensors on it,
 # so the methods never move data between devices.
+# Methods too costly for the untrained baseline; they run on the trained model only.
+SKIPPED_ON_BASELINE = ["full_image_sae"]
+
+
 def main():
 
     # ---- SETUP ----
@@ -356,20 +364,22 @@ def main():
         shutil.rmtree(results_dir)
     results_dir.mkdir(parents=True)
 
-    # SEEDING POLICY: the one seed of the config is set at the start of every run (in run_pipeline), for every random number generator (python, numpy, torch on the CPU and the GPU), and nothing else in the rig seeds.
+    # SEEDING POLICY: The one seed of the config is set at the start of every run (in run_pipeline), for every random number generator (python, numpy, torch on the CPU and the GPU), and nothing else in the rig seeds.
     # The extraction sampler, the methods and the libraries they call (sklearn draws from numpy's) all draw from these generators, so a run is reproduced by its config.json, whatever ran before it in the process.
-    # only exception: the fold splitter of Probe (probe_base.py) gets the seed as random_state, so that all variants of a method share their folds (the decoders of the layer inversion are compared
-    # on the same splits, and its collage shows the same tiles in every column).
+    # Only exceptions are the methods that run trainings: the fold splitters of Probe (probe_base.py, used by linear probe and layer inversion) and FullImageSAE get random_state=seed.
+    # Methods that train on folds need the same split every run, so results are comparable and reproducible, whatever ran before (e.g. effective rank configured to be on or off).
+    # Unseeded, the splitter would draw from the shared generator, so the folds would shift with any change to the run.
+    
     # Load model config for eval transform from primary checkpoint
     _, train_cfg, _ = load_model(icfg["checkpoint_path"], icfg["model_weights"])
     # The final Lambda puts each image on `device`, so the extractor never moves anything itself.
     transform = transforms.Compose([evaluation_preprocess(train_cfg), transforms.Lambda(lambda images: [tile.to(device) for tile in images])])
 
     extract_cfg = icfg["extract"]
-    baseline_path = icfg.get("baseline_checkpoint_path")
+    baseline_path = icfg["baseline_checkpoint_path"]  # null in the config when no baseline is given
 
     # ---- ITERATE OVER DATASETS ----
-    # every dataset of interpret.datasets is analysed in turn in its own folder with the same tree: trained/ always, baseline/ only when a baseline is given.
+    # every dataset of interpret.datasets is analyzed in turn in its own folder with the same tree: trained/ always, baseline/ only when a baseline is given.
     # dataset_dirs maps each dataset to its (trained, baseline or None) folders for the dashboard.
     dataset_dirs = {}
     for name in icfg["datasets"]:
@@ -380,10 +390,11 @@ def main():
 
         if baseline_path:
             print(f"=== {name}: running baseline analysis ===")
-            run_pipeline(name, baseline_path, baseline_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
+            baseline_methods = [m for m in icfg["methods"] if m not in SKIPPED_ON_BASELINE]
+            run_pipeline(name, baseline_path, baseline_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg, baseline_methods)
 
         print(f"=== {name}: running trained model analysis ===")
-        run_pipeline(name, icfg["checkpoint_path"], trained_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg)
+        run_pipeline(name, icfg["checkpoint_path"], trained_dir, activation_cache_dir, cfg, icfg, device, dataset, transform, extract_cfg, icfg["methods"])
 
         dataset_dirs[name] = (trained_dir, baseline_dir)
 
