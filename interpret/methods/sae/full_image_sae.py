@@ -55,14 +55,16 @@ class FullImageSAE:
         layer_name = self.results["layer_name"]
         figures = {}
 
-        figure = Figure(figsize=(3 * len(self.results["examples"]), 5))
-        axes = figure.subplots(1, len(self.results["examples"]), squeeze=False)[0]  # one panel per example tile, in sequence
-        for axis, example in zip(axes, self.results["examples"]):
-            axis.imshow(example["image"].permute(1, 2, 0).numpy())  # (H, W, 3)
+        figure = Figure(figsize=(8, 3 * len(self.results["examples"])))
+        # one row per example tile: the image on the left, its top labels as text on the right
+        axes = figure.subplots(len(self.results["examples"]), 2, squeeze=False, gridspec_kw={"width_ratios": [1, 2]})
+        for (image_axis, text_axis), example in zip(axes, self.results["examples"]):
+            image_axis.imshow(example["image"].permute(1, 2, 0).numpy())  # (H, W, 3)
+            image_axis.axis("off")
             lines = [f"latent {entry['latent_index']} ({entry['activation']:.2f}): {entry['label']} (r={entry['correlation']:.2f})"
                      for entry in example["labels"]]
-            axis.set_title("\n".join(lines), fontsize=8)
-            axis.axis("off")
+            text_axis.text(0, 0.5, "\n".join(lines), va="center", fontsize=8)
+            text_axis.axis("off")
         figure.suptitle(f"SAE on {layer_name}: example validation tiles with their top labels")
         figures["examples_sae"] = figure
         return figures
