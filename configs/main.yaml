@@ -125,7 +125,7 @@ interpret:
   datasets: [pathorob_camelyon, ucla_lung] # toggles: a dataset is analyzed only if listed
   extract:
     num_samples: 10000 # stratified subsample of the dataset
-    batch_size: 128
+    batch_size: 650
     num_workers: 2 # image decoding only
     layer_stride: 4 # every n-th layer, counted from the last
     stratify: # sampler field per dataset, shared by the cached methods
@@ -183,8 +183,8 @@ interpret:
     model:
         expansion: 8  # dictionary size = expansion x C latents
     train:
-        batch_size: 512  
-        epochs: 1000
+        batch_size: 650  
+        epochs: 200
         num_folds: 5  # only one fold is used, use num_folds to determine the train-val split fraction (5 folds = 20% validation)
         l1_weight: 5.0e-3
         learning_rate: 1.0e-3  
