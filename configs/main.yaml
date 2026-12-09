@@ -183,8 +183,8 @@ interpret:
     model:
         expansion: 8  # dictionary size = expansion x C latents
     train:
-        batch_size: 256  
-        epochs: 100
+        batch_size: 512  
+        epochs: 1000
         num_folds: 5  # only one fold is used, use num_folds to determine the train-val split fraction (5 folds = 20% validation)
         l1_weight: 5.0e-3
         learning_rate: 1.0e-3  
