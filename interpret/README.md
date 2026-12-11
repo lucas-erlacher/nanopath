@@ -1,13 +1,8 @@
 # Interpretability module
 
-`python -m interpret.interpret configs/main.yaml checkpoint_path=/path/to/checkpoint.pt [baseline_checkpoint_path=/path/to/init.pt] activation_cache_dir=/path/to/interpret results_dir=/path/to/results` (from the repo root) reads the `interpret:` block of the config: it
-extracts the hooked activations of a seeded, stratified sample of each dataset in `datasets` into files, then runs the configured
-`methods` on them and saves their results and plots. When `baseline_checkpoint_path` is provided, both the baseline and trained checkpoints are analyzed and compared side-by-side in `dashboard.html`, except `full_image_sae`, which runs on the trained model only. Everything runs on one device, the GPU: `main()` picks it, moves the model and gives it to the activation datasets, whose `get_block` and the `DeviceLoader` (both in `data.py`) are the only places that move data to it,
-so the methods never move data themselves. A run needs a GPU, a
-Nanopath checkpoint (it carries its training `config`, its `step` and the `model_ema`/`model` weights),
-and `probe.dataset_roots` pointing at the data.
+## Sections
 
-**SECTIONS**:
+- [Purpose of the module](#purpose-of-the-module)
 - [Running the rig](#running-the-rig)
 - [Config](#config-interpret-in-configsmainyaml)
 - [Output](#output)
@@ -16,6 +11,11 @@ and `probe.dataset_roots` pointing at the data.
 - [Your to-do list to analyse a new model](#your-to-do-list-to-analyse-a-new-model)
 - [Methods](#methods)
 - [Notes](#notes)
+
+## Purpose of the module
+
+- A toolkit of standard interpretability methods for adding analysis to a potential publication.
+- A research platform for novel methods, starting with the SAE, that goes beyond existing methods and experiments.
 
 ## Running the rig
 
