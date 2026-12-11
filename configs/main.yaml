@@ -124,20 +124,20 @@ interpret:
   model_weights: model_ema # checkpoint key: model_ema (teacher) or model (student)
   datasets: [pathorob_camelyon, ucla_lung] # toggles: a dataset is analyzed only if listed
   extract:
-    num_samples: 10000 # stratified subsample of the dataset
+    num_samples: 500 # stratified subsample of the dataset
     batch_size: 512
     num_workers: 2 # image decoding only
     layer_stride: 4 # every n-th layer, counted from the last
     stratify: # sampler field per dataset, shared by the cached methods
       pathorob_camelyon: biological_class
       ucla_lung: progression
-  methods: [full_image_sae]
+  methods: [relax, linear_probe, attention_map, full_image_sae]
   cka:
-    max_samples: 10000 # random subset of the extracted examples (at most this many); the tables are n x n
+    max_samples: 500 # random subset of the extracted examples (at most this many); the tables are n x n
   linear_probe:
     lrs: [1.0e-3] 
     weight_decays: [0.0]
-    epochs: 25 
+    epochs: 5 
     batch_size: 512
     num_workers: 8  # DataLoader worker processes that fetch the probe's batches in parallel
     leakage_group: slide_id  # metadata field whose values are never split across train and validation 
@@ -164,9 +164,9 @@ interpret:
       pathorob_camelyon: biological_class
       ucla_lung: progression
   relax:
-    num_masks: 3000  # random masks per image (the paper picks 3000)
+    num_masks: 300  # random masks per image (the paper picks 3000)
     mask_batch_size: 256
-    num_images: 20  # tiles evenly spaced through the dataset 
+    num_images: 4  # tiles evenly spaced through the dataset 
     grid_side_length: 7 # initial mask size (used for sampling)
     visible_probability: 0.5  # probability that a mask pixel is visible 
     uncertainty_threshold_scale: 1.0  # gamma of U-RELAX: the importance is kept where the uncertainty is below gamma times its median
@@ -177,14 +177,14 @@ interpret:
       pathorob_camelyon: [biological_class, medical_center, slide_id, brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
       ucla_lung: [progression, slide_id, brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
   attention_map:
-    num_tiles: 20  # tiles evenly spaced through the dataset to evaluate attention patterns on
+    num_tiles: 4  # tiles evenly spaced through the dataset to evaluate attention patterns on
   full_image_sae:
     layer: -1  # index into the kept layers, in forward order (-1 is the last, the output)
     model:
         expansion: 8  # dictionary size = expansion x C latents
     train:
         batch_size: 512  
-        epochs: 1000
+        epochs: 50
         num_folds: 5  # only one fold is used, use num_folds to determine the train-val split fraction (5 folds = 20% validation)
         l1_weight: 5.0e-3
         learning_rate: 1.0e-3  
@@ -197,5 +197,5 @@ interpret:
       pathorob_camelyon: [brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
       ucla_lung: [brightness, tissue_brightness, tissue_fraction, hematoxylin, eosin]
     plot:
-        num_examples: 16  # tiles in the example plot, shown in one row
+        num_examples: 4  # tiles in the example plot, shown in one row
         num_labels: 10  # the top distinct labels of each example tile
