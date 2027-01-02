@@ -84,7 +84,8 @@ class ConfidenceSAE:
     # runs the experiments on the given split and correlates every latent with each experiment's intensity
     def _correlate_split(self, activation_dataset, layer_name, sae, indices):
         experiments, debug = self._perturbation_experiments(activation_dataset, layer_name, sae, indices)
-        experiments["knn_sparsity"] = self._density_experiment(activation_dataset, sae, indices)  # same (codes, intensity) form as a perturbation type
+        codes, scores, debug["knn_sparsity"] = self._density_experiment(activation_dataset, sae, indices)
+        experiments["knn_sparsity"] = (codes, scores)  # same (codes, intensity) form as a perturbation type
         correlations = {}  # experiment name to (dict_size,) signed correlation of each latent
         for name, (embeddings, values) in experiments.items():
             correlations[name] = label_concepts(embeddings, values.unsqueeze(1), [name])["correlations"][:, 0]  # column 0 is the single label's vector
@@ -103,27 +104,30 @@ class ConfidenceSAE:
         
         # embed the query tiles and derive the sae_code for each query
         # batch["image"] is the 224 px tile from the extraction
-        query_embedding_chunks, codes = [], []
+        codes, scores = [], []
+        debug = {bucket_index: [] for bucket_index in range(5)}  # first 10 tiles per score bucket, buckets are fixed width over [0, 1]
         with torch.inference_mode():
-            for batch in tqdm(DeviceLoader(activation_dataset, self._device, indices, self._batch_size), desc="density inference", leave=False):
-                query_embedding_chunks.append(self._compute_density_encoder_embeddings(batch["image"]))
+            for batch in tqdm(DeviceLoader(activation_dataset, self._device, indices, self._batch_size), desc="density", leave=False):
+                query_embeddings = self._compute_density_encoder_embeddings(batch["image"])  # (K, 1536) unit vectors
                 codes.append(sae.encode(batch["cls"]).cpu())  # (K, dict_size)
-        query_embeddings = torch.cat(query_embedding_chunks)  # (n, 1536) unit vectors
-        
-        # compute distance score for each query
-        # one vote per slide: a slide's many near-identical tiles would otherwise fill all k neighbour slots making the space look very dense even if only one slide is present in the training data
-        scores = []
-        for query in tqdm(query_embeddings, desc="density scores", leave=False):
-            similarities = reference_embeddings @ query  # (N_ref,) dot products, equal to cosine similarities since both are unit vectors
-            best_per_slide = {slide_id: float("-inf") for slide_id in slide_ids}  # slide_id to its highest cosine similarity with this query
-            for slide_id, similarity in zip(slide_ids, similarities.tolist()):
-                best_per_slide[slide_id] = max(similarity, best_per_slide[slide_id])
-            nearest_similarities = sorted(best_per_slide.values(), reverse=True)[:k]  # k most similar distinct slides
-            average_similarity = sum(nearest_similarities) / k
-            scores.append(1 - average_similarity)
-        scores = torch.tensor(scores, dtype=torch.float32)  # (n,) mean cosine distance to the k nearest distinct slides
-        
-        return torch.cat(codes), scores
+                # one vote per slide: a slide's many near-identical tiles would otherwise fill all k neighbour slots making the space look very dense even if only one slide is present in the training data
+                for image, query in zip(batch["image"], query_embeddings):
+                    similarities = reference_embeddings @ query  # (N_ref,) dot products, equal to cosine similarities since both are unit vectors
+                    best_per_slide = {slide_id: float("-inf") for slide_id in slide_ids}  # slide_id to its highest cosine similarity with this query
+                    for slide_id, similarity in zip(slide_ids, similarities.tolist()):
+                        best_per_slide[slide_id] = max(similarity, best_per_slide[slide_id])
+                    nearest_similarities = sorted(best_per_slide.values(), reverse=True)[:k]  # k most similar distinct slides
+                    average_similarity = sum(nearest_similarities) / k
+                    distance = 1 - average_similarity
+                    scores.append(distance)
+
+                    # store images for debug plot
+                    bucket_index = min(math.floor(distance * 5), 4)  # distance in [0, 1], take min against 4 so that distance of 1 get bucket-index 4 
+                    if len(debug[bucket_index]) < 10:
+                        debug[bucket_index].append((image.cpu(), distance))
+        return torch.cat(codes), torch.tensor(scores), debug
+
+      
 
     # embeddings of the TCGA reference tiles and their raw slide ids, cached in the reference folder
     def _reference_embeddings(self):
@@ -430,4 +434,26 @@ class ConfidenceSAE:
                 axis.text(0.03, 0.97, f"{title}: latent {latent}\nr {r:+.2f}", transform=axis.transAxes, va="top", fontsize=8)  # inside the axes so it cannot spill into neighbours
         figure.suptitle(f"{layer_name}: perturbed test tiles per intensity bucket, and scatters of the top 1 and top 10 latents per perturbation type")
         figures["debug_perturbations"] = figure
+
+        # density examples: 10 tiles per score bucket, one row per bucket
+        figure = Figure(figsize=(12, 6), constrained_layout=True)
+        axes = figure.subplots(5, 10, squeeze=False)
+        for row, tiles in zip(axes, self.results["debug"]["knn_sparsity"].values()):
+            for axis, (tile, score) in zip(row, tiles):
+                axis.imshow(tile.permute(1, 2, 0).numpy())  # (H, W, 3)
+                axis.set_title(f"{score:.3f}", fontsize=7)
+                axis.axis("off")
+        figure.suptitle(f"{layer_name}: example density tiles per score bucket")
+        figures["debug_density_buckets"] = figure
+
+        # histogram of every test density score, dashed lines mark the bucket edges
+        figure = Figure(figsize=(6, 3), constrained_layout=True)
+        axis = figure.subplots()
+        axis.hist(self.results["test_targets"]["knn_sparsity"].numpy(), bins=50, color="tab:blue", alpha=0.6)
+        for edge in range(1, 5):
+            axis.axvline(edge / 5, color="black", linewidth=0.8, linestyle="--")
+        axis.set_xlabel("density score")
+        axis.set_ylabel("tiles")
+        figure.suptitle(f"{layer_name}: distribution of test density scores")
+        figures["debug_density_hist"] = figure
         return figures
