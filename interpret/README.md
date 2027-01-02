@@ -331,7 +331,7 @@ papers:
 what the method measures:
 Which SAE latent channels track factors that we would expect to lower a prediction's confidence. The current factors are:
 - visual: `blur` (Gaussian sigma), `brightness`, `noise`, `saturation`, `hue`, `shuffle_<side>` (blocks moved), `mixed_<side>` (blocks taken from a tile of another class)
-- density (`knn_sparsity`, unsupervised): the mean cosine distance from a tile's H0-mini embedding to its `k` (50) nearest TCGA pretraining tiles, embedded by the same frozen H0-mini encoder.
+- density (`knn_sparsity`, unsupervised): the mean cosine distance from a tile's embedding to its `k` (50) nearest TCGA pretraining slides (one vote per slide), embedded by a frozen nanopath checkpoint (`density.encoder_checkpoint`) rather than the evaluated model, so the score is fixed across runs.
 
 Latents that track more than one factor are of special interest, as they may encode a shared signal of low confidence rather than a response to a single factor.
 

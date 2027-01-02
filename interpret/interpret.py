@@ -35,6 +35,15 @@ from interpret.methods.sae.full_image_sae import FullImageSAE
 from interpret.methods.sae.confidence_sae import ConfidenceSAE
 
 
+# ASSUMPTIONS: the module is built for Nanopath checkpoints only; supporting other models would need a decoupling layer (deliberately not built yet ie only built when we have a clear need for it).
+# models: every evaluated checkpoint is a Nanopath ViT (model.py), built from config["model"]["type"] and loaded from the model_weights key; the model must have register_interpretability_hooks.
+# preprocessing: one transform (evaluation_preprocess, a copy of probe.py's eval transform plus mean/std) is built from the trained checkpoint's config and also applied to the baseline, so both are assumed to share it.
+# baseline: the baseline is init.pt of the same nanopath training run that produced the model that is being evaluated.
+# 
+# the decopling layer would bundle model weights and their preprocessing logic into a eval_model object and all interpret-methods would then call generic methods (preporcess, forward) on that object.
+# that way such an eval_model object can be created for any model that should be evaluated and the downstream code is decoupled from the preprocessing details of any specific model.
+
+
 # -------------------------------------------------------------------------------------------------
 # REPRESENTATION EXTRACTION
 # -------------------------------------------------------------------------------------------------
@@ -341,7 +350,12 @@ def run_pipeline(name, checkpoint_path, results_dir, activation_cache_dir, cfg, 
             method = FullImageSAE(activation_datasets, icfg["seed"], icfg[method_name], name, results_dir, cfg["project"]["wandb_dir"])
         elif method_name == "confidence_sae":
             activation_datasets = {layer: ActivationDataset(data_dir, layer, device, image=True) for layer in kept_layers}
-            method = ConfidenceSAE(activation_datasets, model, device, train_cfg["data"], icfg["seed"], icfg[method_name], extract_cfg["batch_size"], name, results_dir, cfg["project"]["wandb_dir"])
+            # using the evaluated model as the density-encoder would be circular, since its features change with training and the reference space would shift with them - a fixed encoder keeps that space still (which is what we do here).
+            # why using a frozen nanopath checkpoint (and not an external DP model) as the encoder is probably fine:
+            # density only ranks tiles by their distance to TCGA, and a pathology-trained encoder already captures tissue similarity well enough for that ranking.
+            # an external encoder would bring its own preprocessing and normalization into a pipeline built around nanopath checkpoints, which is why we refrain from this for the initial implementation.
+            density_model, density_train_cfg, _ = load_model(icfg[method_name]["density"]["encoder_checkpoint"], "model_ema")  # frozen density encoder (not the evaluated model)
+            method = ConfidenceSAE(activation_datasets, model, device, train_cfg["data"], density_model, density_train_cfg["data"], icfg["seed"], icfg[method_name], extract_cfg["batch_size"], name, results_dir, cfg["project"]["wandb_dir"])
         else:
             raise KeyError(f"Unknown method '{method_name}'; add it to the method dispatch in run_pipeline of interpret/interpret.py")
         method.run()

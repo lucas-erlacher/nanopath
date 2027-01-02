@@ -17,17 +17,15 @@ from tqdm import tqdm
 from matplotlib import rc_context
 from matplotlib.figure import Figure
 from torch.nn.functional import normalize
-from torchvision.transforms import ColorJitter
+from torchvision.transforms import ColorJitter, ToTensor
 from torchvision.transforms.functional import gaussian_blur
-from baselines.h0_mini_baseline import H0_MINI_MEAN as DENSITY_ENCODER_MEAN, H0_MINI_STD as DENSITY_ENCODER_STD, H0_MINI_TRANSFORM_POLICY as DENSITY_ENCODER_TRANSFORM_POLICY, load_probe_model
 from interpret.data import DeviceLoader, get_tcga_loader
-from probe import worker_probe_transforms
 from interpret.methods.sae.sae_utils import label_concepts, split_tiles, train_sae
 
 MAX_ROUNDS = 1000  # candidate-loop rounds before a batch's unfilled tiles are skipped
 
 class ConfidenceSAE:
-    def __init__(self, activation_datasets, model, device, data_cfg, seed, method_cfg, batch_size, dataset_name, results_dir, wandb_dir):
+    def __init__(self, activation_datasets, model, device, data_cfg, density_model, density_data_cfg, seed, method_cfg, batch_size, dataset_name, results_dir, wandb_dir):
         self._activation_datasets = activation_datasets  
         self._model = model  
         self._device = device
@@ -42,6 +40,8 @@ class ConfidenceSAE:
         self.results = None  # set by run(), the results contract is in run_pipeline of interpret.py
         # density experiments
         self._data_cfg = data_cfg  # holds dataset_dir of the TCGA reference shards
+        self._density_encoder = density_model.to(device)
+        self._density_data_cfg = density_data_cfg  # holds the checkpoint's mean and std
 
     def run(self):
         layer_name = list(self._activation_datasets.keys())[self._cfg["layer"]]  # the kept layer, by index in forward order
@@ -97,18 +97,16 @@ class ConfidenceSAE:
     # density factor: mean cosine distance from each query's embedding to its k nearest distinct TCGA reference slides (one vote per slide)
     # the queries are the tiles of the split (so each score lines up with its tile's SAE code)
     def _density_experiment(self, activation_dataset, sae, indices):
-        # the density factor is scored by the frozen H0-mini encoder, not the nanopath checkpoint under interpretability evaluation
-        density_encoder = load_probe_model(self._cfg["density"]["encoder_checkpoint"], self._device)
-        reference_embeddings, slide_ids = self._reference_embeddings(density_encoder)
+        reference_embeddings, slide_ids = self._reference_embeddings()
         k = self._cfg["density"]["k"]
         assert len(set(slide_ids)) >= k, f"reference has {len(set(slide_ids))} slides, fewer than k={k}"
         
         # embed the query tiles and derive the sae_code for each query
-        # batch["image"] is the tile resized to 224 px by the extraction in interpret.py, so H0-mini's resize is skipped and only its normalization runs
+        # batch["image"] is the 224 px tile from the extraction
         query_embedding_chunks, codes = [], []
         with torch.inference_mode():
             for batch in tqdm(DeviceLoader(activation_dataset, self._device, indices, self._batch_size), desc="density inference", leave=False):
-                query_embedding_chunks.append(self._compute_density_encoder_embeddings(density_encoder, batch["image"]))
+                query_embedding_chunks.append(self._compute_density_encoder_embeddings(batch["image"]))
                 codes.append(sae.encode(batch["cls"]).cpu())  # (K, dict_size)
         query_embeddings = torch.cat(query_embedding_chunks)  # (n, 1536) unit vectors
         
@@ -127,8 +125,8 @@ class ConfidenceSAE:
         
         return torch.cat(codes), scores
 
-    # H0-mini embeddings of the TCGA reference tiles and their raw slide ids, cached per encoder-model in the reference folder
-    def _reference_embeddings(self, density_encoder):
+    # embeddings of the TCGA reference tiles and their raw slide ids, cached in the reference folder
+    def _reference_embeddings(self):
         reference_dir = Path(self._cfg["density"]["reference_embeddings_dir"])  # cache of the TCGA reference embeddings
         cache_path = reference_dir / "reference_embeddings.pt"
         slide_ids_path = reference_dir / "slide_ids.json"
@@ -136,12 +134,12 @@ class ConfidenceSAE:
             embeddings = torch.load(cache_path, map_location="cpu", weights_only=True)  # (N_ref, 1536) on the CPU
             slide_ids = json.loads(slide_ids_path.read_text())  # (N_ref,) one slide per reference tile
         else:  # compute (and store) embeddings if not present
-            transform, _ = worker_probe_transforms({"probe": {"transform_policy": DENSITY_ENCODER_TRANSFORM_POLICY}})
+            transform = ToTensor()  # TCGA tiles are 224 px already (set by TILE_SIZE in prepare.py), so the only transform we need is PIL to tensor
             reference_loader = get_tcga_loader(Path(self._data_cfg["dataset_dir"]), transform, self._batch_size)
             embeddings, slide_ids = [], []  # one (K, 1536) CPU chunk and K slide ids per forward pass
             with torch.inference_mode():
                 for image_batch, slide_id_batch in reference_loader:
-                    embeddings.append(self._compute_density_encoder_embeddings(density_encoder, image_batch.to(self._device)).cpu())
+                    embeddings.append(self._compute_density_encoder_embeddings(image_batch.to(self._device)).cpu())
                     slide_ids += slide_id_batch
             embeddings = torch.cat(embeddings)  # (N_ref, 1536) on the CPU
             reference_dir.mkdir(parents=True, exist_ok=True)
@@ -149,10 +147,10 @@ class ConfidenceSAE:
             slide_ids_path.write_text(json.dumps(slide_ids))
         return embeddings.to(self._device), slide_ids  # (N_ref, 1536) on the device
     
-    def _compute_density_encoder_embeddings(self, density_encoder, image_batch):  # (B, 3, 224, 224) in [0, 1] -> (B, 1536) unit vectors
-        density_encoder_mean = torch.tensor(DENSITY_ENCODER_MEAN).reshape(3, 1, 1).to(self._device)
-        density_encoder_std = torch.tensor(DENSITY_ENCODER_STD).reshape(3, 1, 1).to(self._device)
-        features = density_encoder.probe_features((image_batch - density_encoder_mean) / density_encoder_std)  # (B, 1536) 
+    def _compute_density_encoder_embeddings(self, image_batch):  # (B, 3, 224, 224) in [0, 1] -> (B, 1536) unit vectors
+        mean = torch.tensor(self._density_data_cfg["mean"]).reshape(3, 1, 1).to(self._device)
+        std = torch.tensor(self._density_data_cfg["std"]).reshape(3, 1, 1).to(self._device)
+        features = self._density_encoder.probe_features((image_batch - mean) / std)  # (B, 1536)
         return normalize(features, dim=1)  # (K, 1536) unit vectors
 
     # -------------------------------------------------------------------------------------------------
